@@ -1,0 +1,85 @@
+name: Maia practice on Windows x64
+
+on:
+  push:
+    branches: [feature/maia-practice]
+    paths-ignore:
+      - '.github/workflows/maia-windows.yml'
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    if: github.event.repository.fork == true
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+
+      - name: Select the Windows x64 Rust toolchain
+        run: rustup default stable-x86_64-pc-windows-msvc
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test Maia practice
+        run: node --test tests/maia-practice.test.mjs
+
+      - name: Prepare the x64 Visual C++ runtime
+        run: ./scripts/prepare-windows-runtime.ps1
+
+      # The build script already runs tauri build --no-bundle.
+      - name: Build the portable executable
+        env:
+          AIX_EXTENSION_TARGET: windows_amd64
+          AIX_EXTENSION_FORCE_DOWNLOAD: "1"
+          CI: "false"
+        run: pnpm build
+
+      # No installer or signing step. The host needs the WebView2 runtime.
+      - name: Stage and verify the portable files
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'En-Croissant-Maia'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item -LiteralPath 'src-tauri/target/release/en-croissant.exe', 'aixchess.duckdb_extension', 'LICENSE' -Destination $stage
+          Copy-Item -LiteralPath 'sound', 'src-tauri/resources/vision' -Recurse -Destination $stage
+          Get-ChildItem -LiteralPath 'src-tauri/target/windows-runtime' -File -Filter '*.dll' |
+            Copy-Item -Destination $stage
+          foreach ($file in @(
+            'en-croissant.exe', 'aixchess.duckdb_extension', 'vision/chessq-lite-v4.safetensors',
+            'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
+          )) {
+            if ((Get-Item -LiteralPath (Join-Path $stage $file)).Length -lt 1024) {
+              throw "Missing or incomplete runtime file: $file"
+            }
+          }
+          if (!(Get-ChildItem -LiteralPath (Join-Path $stage 'sound') -Recurse -File -Filter '*.mp3')) {
+            throw 'The packaged sound library is empty'
+          }
+
+      # upload-artifact creates the ZIP directly so there is only one archive to extract.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: En-Croissant-Maia-Windows-x64
+          path: ${{ runner.temp }}/En-Croissant-Maia/
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 14
