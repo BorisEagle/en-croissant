@@ -64,6 +64,7 @@ import {
 import { getTabFile, getTabGameNumber } from "@/utils/tabs";
 import { findFen, getNodeAtPath } from "@/utils/treeReducer";
 import RepertoireInfo from "./RepertoireInfo";
+import MaiaPractice from "./MaiaPractice";
 
 function PracticePanel() {
   const { t } = useTranslation();
@@ -316,6 +317,7 @@ function PracticePanel() {
       >
         <Tabs.List>
           <Tabs.Tab value="train">{t("Board.Practice.Train")}</Tabs.Tab>
+          <Tabs.Tab value="maia" disabled={practiceState.phase !== "idle"}>Maia</Tabs.Tab>
           <Tabs.Tab value="build">{t("Board.Practice.Build")}</Tabs.Tab>
         </Tabs.List>
 
@@ -625,6 +627,9 @@ function PracticePanel() {
           </Stack>
         </Tabs.Panel>
 
+        <Tabs.Panel value="maia" style={{ minWidth: 0, overflowY: "auto" }}>
+          {tab === "maia" && <MaiaPractice key={JSON.stringify([tabFile?.path, getTabGameNumber(currentTab)])} />}
+        </Tabs.Panel>
         <Tabs.Panel value="build" style={{ overflow: "hidden" }}>
           <RepertoireInfo />
         </Tabs.Panel>

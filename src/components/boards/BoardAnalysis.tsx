@@ -135,8 +135,9 @@ function BoardAnalysis() {
   const practiceTabSelected = useAtomValue(currentPracticeTabAtom);
   const isRepertoire = tabFile?.metadata.type === "repertoire";
   const practicing = currentTabSelected === "practice" && practiceTabSelected === "train";
+  const maia = isRepertoire && currentTabSelected === "practice" && practiceTabSelected === "maia";
   const practiceState = useAtomValue(practiceStateAtom);
-  const isPracticeRating = practicing && practiceState.phase === "correct";
+  const isPracticeRating = maia || (practicing && practiceState.phase === "correct");
 
   const setPracticePath = useStore(store, (s) => s.setPracticePath);
   useEffect(() => {
@@ -147,7 +148,7 @@ function BoardAnalysis() {
 
   useHotkeys([
     [keyMap.SAVE_FILE.keys, () => userSaveFile()],
-    [keyMap.CLEAR_SHAPES.keys, () => clearShapes()],
+    [keyMap.CLEAR_SHAPES.keys, () => !maia && clearShapes()],
   ]);
   useHotkeys([
     [keyMap.ANNOTATION_BRILLIANT.keys, () => !isPracticeRating && setAnnotation("!!")],
@@ -214,15 +215,15 @@ function BoardAnalysis() {
 
   return (
     <>
-      <EvalListener />
-      <Portal target="#left" style={{ height: "100%" }}>
+      {!maia && <EvalListener />}
+      {!maia && <Portal target="#left" style={{ height: "100%" }}>
         <Board
           practicing={practicing}
           editingMode={editingMode}
           boardRef={boardRef}
           selectedPiece={selectedPiece}
         />
-      </Portal>
+      </Portal>}
       <Portal target="#topRight" style={{ height: "100%" }}>
         <Paper
           withBorder
@@ -302,7 +303,7 @@ function BoardAnalysis() {
           </Tabs>
         </Paper>
       </Portal>
-      {!isCompact && (
+      {!isCompact && !maia && (
         <Portal target="#bottomRight" style={{ height: "100%" }}>
           {notationPanel}
         </Portal>

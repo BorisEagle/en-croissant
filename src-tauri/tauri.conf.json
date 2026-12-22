@@ -39,7 +39,7 @@
       "resources/vision/": "vision/"
     },
     "targets": "all",
-    "createUpdaterArtifacts": "v1Compatible"
+    "createUpdaterArtifacts": false
   },
   "build": {
     "beforeDevCommand": "pnpm prepare:aix-extension && pnpm start-vite",
@@ -47,14 +47,14 @@
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420"
   },
-  "productName": "en-croissant",
+  "productName": "En Croissant Maia",
   "mainBinaryName": "en-croissant",
-  "identifier": "org.encroissant.app",
+  "identifier": "org.encroissant.maiapractice",
   "plugins": {
     "deep-link": {
       "desktop": {
         "schemes": [
-          "encroissant"
+          "encroissant-maia"
         ]
       }
     },
@@ -78,7 +78,7 @@
     "withGlobalTauri": false,
     "windows": [
       {
-        "title": "En Croissant",
+        "title": "En Croissant · Maia Practice",
         "visible": false,
         "decorations": true
       }
