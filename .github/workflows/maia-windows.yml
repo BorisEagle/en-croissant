@@ -5,10 +5,13 @@ on:
     branches: [feature/maia-practice]
     paths-ignore:
       - '.github/workflows/maia-windows.yml'
+      - '.github/workflows/maia-smoke.yml'
+      - 'tests/windows/**'
       - '**.md'
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -83,3 +86,12 @@ jobs:
           if-no-files-found: error
           compression-level: 6
           retention-days: 14
+
+  smoke:
+    needs: portable
+    uses: ./.github/workflows/maia-smoke.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      build_id: ${{ github.run_id }}

@@ -1,0 +1,114 @@
+// Windows CI only. Launch an isolated copy with a throwaway repertoire.
+// Playwright gets its own fresh WebView2 data folder for this process.
+import { strict as assert } from "node:assert";
+import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { chromium } from "playwright-core";
+
+if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true") {
+  throw new Error("Run only in Windows Actions.");
+}
+const folder = mkdtempSync(join(tmpdir(), "maia-test-"));
+const pgn = join(folder, "Practice fixture.pgn");
+const data = `[Event "Practice fixture"]
+[Site "?"]
+[Date "2026.01.01"]
+[Round "1"]
+[White "Opponent"]
+[Black "Learner"]
+[Result "*"]
+[Orientation "black"]
+[Start "[0,0]"]
+
+1. c4 e5 2. Nc3 {Look at the centre.} (2. g3 {Look at the centre.} Nf6
+(2... Nc6 {Second choice.} 3. Bg2 {Develop now.} d6 {Line finished.}) 3. Bg2 d6)
+Nf6 (2... Nc6 {Second choice.} 3. Nf3 {Develop now.} d6 {Line finished.}) 3. Nf3 d6 *
+`;
+writeFileSync(pgn, data);
+writeFileSync(pgn.replace(/\.pgn$/, ".info"), JSON.stringify({ type: "repertoire", tags: [] }));
+writeFileSync(pgn + ".maia.json", JSON.stringify({
+  version: 1, model: "Maia3-79M", ratings: [1500],
+  positions: {
+    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -|c4 e5": { Nc3: [0.3], g3: [0.1] }
+  }
+}));
+
+const exe = resolve(process.argv[2]);
+const app = spawn(exe, [pgn], {
+  env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: join(folder, "profile"),
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9387 --lang=en-US" },
+  stdio: "inherit"
+});
+let browser, page;
+try {
+  for (let i = 0; i < 80 && !browser; i++) {
+    await wait(500);
+    if (app.exitCode !== null) throw new Error("App exited with " + app.exitCode);
+    try {
+      browser = await chromium.connectOverCDP("http://127.0.0.1:9387", {timeout: 2000});
+    } catch { /* Wait for the new WebView2 control. */ }
+  }
+  assert.ok(browser, "WebView2 did not initialize");
+  const ctx = browser.contexts()[0];
+  page = ctx.pages()[0] ?? await ctx.waitForEvent("page", {timeout:10000});
+  page.setDefaultTimeout(18000);
+  page.on("pageerror", e => console.log("Page error", String(e).slice(0,300)));
+  const visible = (text) => page.getByText(text).first().waitFor({state:"visible"});
+  const button = (name) => page.getByRole("button", {name,exact:true}).click();
+  const tab = (name) => page.getByRole("tab", {name,exact:true}).click();
+  async function play(uci) {
+    await wait(350);
+    const board = page.locator("#left cg-board:visible").first();
+    await board.waitFor();
+    const box = await board.boundingBox();
+    assert.ok(box?.width > 160 && box.height > 160, "The board must have a playable size.");
+    for (const sq of [uci.slice(0,2),uci.slice(2)]) {
+      await page.mouse.click(box.x + (7.5 - "abcdefgh".indexOf(sq[0]))*box.width/8,
+        box.y + (Number(sq[1])-0.5)*box.height/8, {delay:75});
+      await wait(150);
+    }
+  }
+  await tab("Maia");
+  await visible("Local probabilities ready");
+  console.log("Native launch, PGN metadata, Practice tab and local cache passed.");
+  await button("Start round");
+  await visible("Your move");
+  const first = await page.getByText(/2\.(g3|Nc3).*Your move/).first().innerText();
+  await visible("Look at the centre.");
+  await play("a7a6");
+  await visible("outside this line");
+  await play("b8c6");
+  await visible("Develop now.");
+  await visible("Second choice.");
+  await button("Show saved moves");
+  await visible("Saved moves · d6");
+  await play("d7d6");
+  await visible("Round complete");
+  await visible("0 of 2 first try");
+  await visible("Line finished.");
+  console.log("Board, retry, alternative, reply, notes, hint and assisted score passed.");
+  await button("Repeat line");
+  await visible("Your move");
+  assert.equal(await page.getByText(/2\.(g3|Nc3).*Your move/).first().innerText(),first);
+  await play("b8c6");
+  await visible("Develop now.");
+  await play("d7d6");
+  await visible("Perfect round");
+  await visible("2 of 2 first try");
+  await button("New line");
+  await visible("Your move");
+  await button("Stop round");
+  await tab("Train");
+  await visible("Start Practice");
+  assert.equal(readFileSync(pgn,"utf8"),data);
+  console.log("Replay, clean score, new line, stop, return to Train and unchanged PGN passed.");
+} catch(e) {
+  if (page) console.log("Window text", (await page.locator("body").innerText({timeout:3000}).catch(()=>"-")).slice(0,2500));
+  throw e;
+} finally {
+  await browser?.close();
+  app.kill();
+}

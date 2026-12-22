@@ -1,0 +1,77 @@
+name: Test the packaged Maia desktop
+on:
+  workflow_call:
+    inputs:
+      build_id:
+        type: string
+        required: true
+  push:
+    branches: [feature/maia-practice]
+    paths:
+      - '.github/workflows/maia-smoke.yml'
+      - 'tests/windows/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exercise:
+    if: github.event.repository.fork == true
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Locate a build of this exact application
+        id: source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: ${{ inputs.build_id }}
+        run: |
+          if ($env:BUILD_ID) {
+            "id=$env:BUILD_ID" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $runs = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs?branch=feature%2Fmaia-practice&event=push&per_page=30" | ConvertFrom-Json
+          $run = $runs.workflow_runs | Where-Object { $_.path -eq '.github/workflows/maia-windows.yml' -and $_.head_repository.full_name -eq $env:GITHUB_REPOSITORY } | Select-Object -First 1
+          if (!$run) { throw 'No matching build.' }
+          git diff --quiet $run.head_sha HEAD -- src src-tauri scripts package.json pnpm-lock.yaml vite.config.ts
+          if ($LASTEXITCODE -ne 0) { throw 'Different application version, use the smoke job in the new build.' }
+          while ($run.status -ne 'completed') {
+            Write-Host "Waiting for build $($run.id) to finish"
+            Start-Sleep -Seconds 30
+            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$($run.id)" | ConvertFrom-Json
+            if (!$run) { throw 'Cannot find build status' }
+          }
+          if ($run.conclusion -ne 'success') { throw 'Build did not succeed.' }
+          "id=$($run.id)" >> $env:GITHUB_OUTPUT
+      - uses: actions/download-artifact@v5
+        with:
+          name: En-Croissant-Maia-Windows-x64
+          path: ${{ runner.temp }}/maia-app
+          run-id: ${{ steps.source.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: Exercise the packaged app with an isolated WebView2 profile
+        shell: pwsh
+        run: |
+          $runtime = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
+          if (!(Test-Path -LiteralPath $runtime)) {
+            $installer = Join-Path $env:RUNNER_TEMP 'webview-setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $sig = Get-AuthenticodeSignature -LiteralPath $installer
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation,') { throw 'Invalid WebView2 installer signature' }
+            Start-Process -FilePath $installer -WindowStyle Hidden -ArgumentList '/silent','/install' -Wait
+          }
+          $suite = Join-Path $env:RUNNER_TEMP 'maia-suite'
+          New-Item -ItemType Directory -Path $suite | Out-Null
+          Copy-Item -LiteralPath tests/windows/maia-smoke.mjs -Destination $suite
+          Set-Location -LiteralPath $suite
+          npm install --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.55.1
+          if ($LASTEXITCODE -ne 0) { throw 'Could not prepare Playwright' }
+          node maia-smoke.mjs "$env:RUNNER_TEMP/maia-app/en-croissant.exe"
