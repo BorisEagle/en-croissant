@@ -36,9 +36,9 @@ export async function getDocumentDir(): Promise<string> {
     }
 
     try {
-        return ensureDirectory(await resolve(await documentDir(), "EnCroissantMaia"));
+        return ensureDirectory(await resolve(await documentDir(), "EnCroissant"));
     } catch {
-        return ensureDirectory(await resolve(await homeDir(), "EnCroissantMaia"));
+        return ensureDirectory(await resolve(await homeDir(), "EnCroissant"));
     }
 }
 

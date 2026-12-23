@@ -47,14 +47,14 @@
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420"
   },
-  "productName": "En Croissant Maia",
+  "productName": "en-croissant",
   "mainBinaryName": "en-croissant",
-  "identifier": "org.encroissant.maiapractice",
+  "identifier": "org.encroissant.app",
   "plugins": {
     "deep-link": {
       "desktop": {
         "schemes": [
-          "encroissant-maia"
+          "encroissant"
         ]
       }
     },
@@ -65,12 +65,6 @@
           "index": 1,
           "takesValue": true
         }
-      ]
-    },
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGOTBFNjg2MzFGM0RDODUKUldTRjNQTXhodWFRZjc2MTNVeXRONGJkRjdGUXlCeW1MSlZESUczT0U4eE5hKzBmY3M2S0U2L0oK",
-      "endpoints": [
-        "https://www.encroissant.org/updates"
       ]
     }
   },

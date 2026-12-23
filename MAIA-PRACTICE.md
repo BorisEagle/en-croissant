@@ -4,7 +4,12 @@ Open a repertoire, then click **Practice → Maia → Start round**. Play one co
 
 ## Running on Windows
 
-Sign in to GitHub and open the fork’s **Actions** page. Choose a successful **Maia practice on Windows x64** build for `feature/maia-practice`. Download **En-Croissant-Maia-Windows-x64** under Artifacts. Extract the whole ZIP into a new directory. Launch `en-croissant.exe` from there with WebView2 installed. This is an unsigned test build. Its settings and default Documents/EnCroissantMaia folder are separate from the standard release. Updates are manual.
+This unsigned Windows x64 build uses the **standard En Croissant 0.16.2 profile**. It shares settings, engines, databases, account storage, custom paths and the `encroissant://` login handler with the original app. The earlier isolated Maia profile stays separate. Automatic app updates are disabled. The Help menu explains how to update manually.
+
+1. Download **En-Croissant-Maia-Windows-x64** from the successful **Maia practice on Windows x64** run for this revision. Older runs can contain the isolated build.
+2. Close both versions. Back up the entire installation folder, both `%APPDATA%\org.encroissant.app` and `%LOCALAPPDATA%\org.encroissant.app`, and your study files (normally `Documents\EnCroissant`). Include any custom data directories.
+3. For an existing 0.16.2 Windows x64 installation, replace only `en-croissant.exe` in the installation folder, normally `%LOCALAPPDATA%\en-croissant`. Keep the existing runtime files. Launch from the usual shortcut. Verify engines, accounts and a study before editing. A service may require a new login.
+4. To revert, exit the app and restore the original executable there. Restore profile backups only if needed, after saving any newer work separately. Running the app from a different folder can change which executable handles login links.
 
 Use **Ctrl+O** to open a local PGN as a repertoire, or pass its full path on the command line. Keep these files together.
 

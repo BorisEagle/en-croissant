@@ -112,7 +112,7 @@ function RootLayout() {
   }, [navigate, setActiveTab, setTabs, t]);
 
   const checkForUpdates = useCallback(async () => {
-    await message("This portable Maia build uses manual updates from the fork.");
+    await message("Automatic updates are disabled in this Maia build. Install new versions manually from the fork.");
   }, []);
 
   const openSettings = useCallback(async () => {

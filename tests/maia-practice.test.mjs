@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import {
   answer,
   historyKey,
@@ -149,4 +150,30 @@ test("fast credit includes 3000 ms, and a retry breaks the streak without erasin
   const retry = scoreMove(slow, false, 500);
   assert.deepEqual(retry, { total: 3, clean: 2, fast: 1, streak: 0, best: 2 });
   assert.deepEqual(scoreMove(retry, true, 1000), { total: 4, clean: 3, fast: 2, streak: 1, best: 2 });
+});
+
+const source = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
+
+test("Maia shares the installed Windows profile, documents and login scheme", () => {
+  const config = JSON.parse(source("src-tauri/tauri.conf.json"));
+  assert.equal(config.identifier, "org.encroissant.app");
+  assert.equal(config.productName, "en-croissant");
+  assert.equal(config.mainBinaryName, "en-croissant");
+  assert.deepEqual(config.plugins["deep-link"].desktop.schemes, ["encroissant"]);
+  const dirs = source("src/utils/directories.ts");
+  for (const root of ["documentDir", "homeDir"]) {
+    assert.ok(dirs.includes('resolve(await ' + root + '(), "EnCroissant")'));
+  }
+  assert.ok(dirs.includes('resolve(await appDataDir(), "engines")'));
+  assert.ok(dirs.includes('getStoredDirectory("engines-dir")'));
+});
+
+test("Maia has no startup check, native updater, update feed or updater permission", () => {
+  const config = JSON.parse(source("src-tauri/tauri.conf.json"));
+  assert.equal(config.bundle.createUpdaterArtifacts, false);
+  assert.equal(config.plugins.updater, undefined);
+  assert.doesNotMatch(source("src-tauri/capabilities/main.json"), /updater:/);
+  assert.doesNotMatch(source("src-tauri/src/main.rs"), /tauri_plugin_updater/);
+  assert.doesNotMatch(source("src/App.tsx"), /checkForUpdates|plugin-updater|downloadAndInstall/);
+  assert.doesNotMatch(source("src/routes/__root.tsx"), /plugin-updater|downloadAndInstall/);
 });
