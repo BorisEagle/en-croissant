@@ -112,7 +112,7 @@ try {
   await button("Stop round");
   console.log("Replay, clean score, new line and stop passed.");
   const select = async (label, choice) => {
-    await page.getByLabel(label, { exact: true }).click();
+    await page.getByRole("combobox", { name: label, exact: true }).click();
     await page.getByRole("option", {name:choice, exact:true}).click();
   };
   await select("Maia3 rating", "1000");
