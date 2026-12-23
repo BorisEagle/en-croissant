@@ -1,6 +1,6 @@
 # Maia3 opening practice
 
-Open a repertoire, then click **Practice → Maia → Start round**. Play one continuous line against a simulated opponent. The normal Train tab keeps its own spaced repetition schedule.
+Open a self-contained Maia PGN with **Ctrl+O** and click **Start round**. The app selects **Practice → Maia** automatically. Play one continuous line against a simulated opponent. The normal Train tab keeps its own spaced repetition schedule.
 
 ## Running on Windows
 
@@ -11,7 +11,15 @@ This unsigned Windows x64 build uses the **standard En Croissant 0.16.2 profile*
 3. For an existing 0.16.2 Windows x64 installation, replace only `en-croissant.exe` in the installation folder, normally `%LOCALAPPDATA%\en-croissant`. Keep the existing runtime files. Launch from the usual shortcut. Verify engines, accounts and a study before editing. A service may require a new login.
 4. To revert, exit the app and restore the original executable there. Restore profile backups only if needed, after saving any newer work separately. Running the app from a different folder can change which executable handles login links.
 
-Use **Ctrl+O** to open a local PGN as a repertoire, or pass its full path on the command line. Keep these files together.
+## One PGN per repertoire
+
+A Maia study contains ordinary PGN moves and annotations plus supplemental tags. You can rename or move the file. The tag `[MaiaPractice "1"]` selects practice mode. Numbered tags `MaiaData0000`, `MaiaData0001`, etc. store the UTF-8 prediction JSON as consecutive Base64 chunks. Other chess programs can ignore these tags. Keep the original in case an editor drops unknown tags on export.
+
+To package a single-game repertoire with an existing prediction file, run `python scripts/maia_pack.py Study.pgn Study-Maia.pgn`. The output is a new file. Regenerate predictions after changing the lines.
+
+### Earlier three-file studies
+
+Open the PGN with **Ctrl+O** and select **Practice → Maia**. Keep these files together.
 
 - `Study.pgn` contains the variations, comments and optional starting path. Set the PGN header `[Orientation "black"]` to train as Black. White is the default.
 - `Study.info` marks the file as a repertoire. For a new external file, its contents can be `{"type":"repertoire","tags":[]}`.

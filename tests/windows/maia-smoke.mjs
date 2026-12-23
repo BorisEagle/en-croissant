@@ -13,7 +13,7 @@ if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true") {
 }
 const folder = mkdtempSync(join(tmpdir(), "maia-test-"));
 const pgn = join(folder, "Practice fixture.pgn");
-const data = `[Event "Practice fixture"]
+const base = `[Event "Practice fixture"]
 [Site "?"]
 [Date "2026.01.01"]
 [Round "1"]
@@ -27,14 +27,17 @@ const data = `[Event "Practice fixture"]
 (2... Nc6 {Second choice.} 3. Bg2 {Develop now.} d6 {Line finished.}) 3. Bg2 d6)
 Nf6 (2... Nc6 {Second choice.} 3. Nf3 {Develop now.} d6 {Line finished.}) 3. Nf3 d6 *
 `;
-writeFileSync(pgn, data);
-writeFileSync(pgn.replace(/\.pgn$/, ".info"), JSON.stringify({ type: "repertoire", tags: [] }));
-writeFileSync(pgn + ".maia.json", JSON.stringify({
+const policy = JSON.stringify({
   version: 1, model: "Maia3-79M", ratings: [1000, 1500],
   positions: {
     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -|c4 e5": { Nc3: [0.05, 0.3], g3: [0.45, 0.1] }
   }
-}));
+});
+const chunks = Buffer.from(policy).toString("base64").match(/.{1,200}/g);
+const tags = chunks.map((part, i) => '[MaiaData' + String(i).padStart(4, "0") + ' "' + part + '"]');
+const data = base.replace("\n\n1.", '\n[MaiaPractice "1"]\n' + tags.join("\n") + "\n\n1.");
+// Deliberately no .info or .maia.json beside this study.
+writeFileSync(pgn, data);
 
 const exe = resolve(process.argv[2]);
 const app = spawn(exe, [pgn], {
@@ -80,9 +83,10 @@ try {
       await wait(150);
     }
   }
-  await tab("Maia");
+  // The study must land directly on Maia, with no tab click.
+  await visible("Start round");
   await visible("Local probabilities ready");
-  console.log("Native launch, PGN metadata, Practice tab and local cache passed.");
+  console.log("Single PGN launch, automatic Maia tab and embedded probabilities passed.");
   await button("Start round");
   await visible("Your move");
   const first = await page.getByText(/2\.(g3|Nc3).*Your move/).first().innerText();

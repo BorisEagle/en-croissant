@@ -3,6 +3,8 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
   answer,
+  embeddedPolicy,
+  isMaiaStudy,
   historyKey,
   parsePolicy,
   pickReply,
@@ -176,4 +178,18 @@ test("Maia has no startup check, native updater, update feed or updater permissi
   assert.doesNotMatch(source("src-tauri/src/main.rs"), /tauri_plugin_updater/);
   assert.doesNotMatch(source("src/App.tsx"), /checkForUpdates|plugin-updater|downloadAndInstall/);
   assert.doesNotMatch(source("src/routes/__root.tsx"), /plugin-updater|downloadAndInstall/);
+});
+
+test("single PGNs preserve the policy across reordered supplemental tags", () => {
+  const marker = '[MaiaPractice "1"]';
+  assert.ok(isMaiaStudy('\uFEFF[Event "Test"]\r\n' + marker + '\r\n\r\n1. e4 *'));
+  assert.ok(!isMaiaStudy('[Event "Test"]\n\n{example\n' + marker + '\n} 1. e4 *'));
+  assert.equal(embeddedPolicy({ ECO: "A52" }), null);
+  const policy = { version: 1, model: "Maia3-79M", ratings: [1500], positions: { "test|": { d4: [0.2], e4: [0.7] } } };
+  const b64 = Buffer.from(JSON.stringify(policy)).toString("base64");
+  const tags = { MaiaPractice: "1", MaiaData0001: b64.slice(64), MaiaData0000: b64.slice(0, 64) };
+  assert.deepEqual(parsePolicy(embeddedPolicy(tags)), policy);
+  assert.throws(() => embeddedPolicy({ MaiaPractice: "1", MaiaData0001: b64 }));
+  assert.throws(() => embeddedPolicy({ MaiaPractice: "1", MaiaData0000: "%%%" }));
+  assert.throws(() => parsePolicy(embeddedPolicy({ ...tags, MaiaData0001: "e30=" })));
 });

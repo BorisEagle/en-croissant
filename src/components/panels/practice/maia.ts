@@ -102,3 +102,34 @@ export function scoreMove(score: Score, firstTry: boolean, ms: number): Score {
     best: Math.max(score.best, streak),
   };
 }
+
+// PGN supplemental tags keep each value short and can be reordered by editors.
+// Only inspect the leading tag section, never marker-like text in comments.
+export function isMaiaStudy(pgn: string): boolean {
+  for (const raw of pgn.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("%")) continue;
+    if (!line.startsWith("[")) break;
+    if (/^\[MaiaPractice\s+"1"\s*\]$/.test(line)) return true;
+  }
+  return false;
+}
+
+export function embeddedPolicy(tags?: Partial<Record<string, string>> | null): string | null {
+  if (tags?.MaiaPractice !== "1") return null;
+  const keys = Object.keys(tags).filter((k) => /^MaiaData\d{4}$/.test(k)).sort();
+  const invalid = new Error("Incomplete Maia data in this PGN. Reopen the original study or choose a saved probability file.");
+  if (!keys.length) throw invalid;
+  const parts = keys.map((key, index) => {
+    const part = tags[key];
+    if (key !== "MaiaData" + String(index).padStart(4, "0") ||
+        !part || part.length > 224 || !/^[A-Za-z0-9+/]+={0,2}$/.test(part)) throw invalid;
+    return part;
+  });
+  try {
+    const bytes = Uint8Array.from(atob(parts.join("")), (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw invalid;
+  }
+}

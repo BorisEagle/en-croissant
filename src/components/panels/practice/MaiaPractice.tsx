@@ -15,7 +15,7 @@ import type { TreeNode } from "@/utils/treeReducer";
 import PromotionModal from "../../boards/PromotionModal";
 import Comment from "../../common/Comment";
 import { TreeStateContext } from "../../common/TreeStateContext";
-import { answer, type Choice, emptyScore, parsePolicy, pickReply, type Policy, replyChoices, scoreMove, startTrail } from "./maia";
+import { answer, type Choice, embeddedPolicy, emptyScore, parsePolicy, pickReply, type Policy, replyChoices, scoreMove, startTrail } from "./maia";
 
 type Phase = "ready" | "play" | "reply" | "pause" | "done" | "error";
 type Reply = { options: Choice[]; chosen: TreeNode; repeated: boolean };
@@ -77,18 +77,27 @@ export default function MaiaPractice() {
     let cancelled = false;
     async function read() {
       try {
+        const embedded = embeddedPolicy(headers.other);
+        if (embedded !== null) {
+          if (!cancelled) load(embedded);
+          return;
+        }
         if (!file?.path) throw new Error();
         const text = await readTextFile(file.path + ".maia.json");
         if (!cancelled) load(text);
-      } catch {
-        if (!cancelled) setMessage("Place the .pgn.maia.json file beside this PGN or select it below. Generate it with scripts/maia_cache.py.");
+      } catch (e) {
+        if (!cancelled) {
+          setPolicy(null);
+          setMessage(headers.other?.MaiaPractice === "1" ? describe(e) :
+            "This PGN has no built-in Maia data. Open a Maia study or load a probability file below.");
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
     void read();
     return () => { cancelled = true; };
-  }, [file?.path]);
+  }, [file?.path, headers.other]);
 
   function arrive(next: TreeNode[], finished = false, wait = false) {
     const current = next[next.length - 1];
@@ -239,6 +248,7 @@ export default function MaiaPractice() {
         {message && <Alert color="orange">{message}</Alert>}
         {phase === "ready" || phase === "error" ? (
           <>
+            <Button disabled={loading || !root.children.length} onClick={() => begin()}>Start round</Button>
             <Group grow>
               <Select label="Maia3 rating" value={String(rating)} allowDeselect={false}
                 data={(policy?.ratings ?? [1500]).map(String)} onChange={(v) => { if (v) setRating(Number(v)); }} />
@@ -253,7 +263,9 @@ export default function MaiaPractice() {
             <Text size="xs" c="dimmed">
               {loading ? "Looking for Maia3 probabilities…" : policy ? policy.model + " · Local probabilities ready" : "Without a cache only forced replies can be played."}
             </Text>
-            <input aria-label="Choose a Maia3 probability file" type="file" accept=".json" disabled={loading}
+            <details>
+              <summary style={{ cursor: "pointer" }}>Load a different probability file</summary>
+              <input aria-label="Choose a Maia3 probability file" type="file" accept=".json" disabled={loading}
               style={{ maxWidth: "100%" }} onChange={async (event) => {
                 const f = event.currentTarget.files?.[0];
                 if (!f) return;
@@ -261,7 +273,7 @@ export default function MaiaPractice() {
                 try { load(await f.text()); } catch (e) { setPolicy(null); setMessage(describe(e)); }
                 finally { setLoading(false); }
               }} />
-            <Button disabled={loading || !root.children.length} onClick={() => begin()}>Start round</Button>
+            </details>
           </>
         ) : (
           <>

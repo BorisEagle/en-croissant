@@ -70,7 +70,7 @@ export async function openFile(
         };
 
         tabName = name;
-        if (!metadata && !recent && pgn) {
+        if (!metadata && !recent && pgn && !isMaiaStudy(pgn)) {
             const tree = await parsePGN(pgn);
             tabName = getGameName(tree.headers);
         }
@@ -81,6 +81,13 @@ export async function openFile(
             pgn = unwrap(await commands.readGames(file.path, gameNumber, gameNumber))[0];
         }
         tabName = file.name || "Untitled";
+    }
+
+    const maia = !!pgn && isMaiaStudy(pgn);
+    if (maia) {
+        // Embedded studies also work when Files has already classified the PGN as "other".
+        fileInfo = { ...fileInfo, metadata: { ...fileInfo.metadata, type: "repertoire" } };
+        tabName = (await basename(fileInfo.path)).replace(/\.pgn$/i, "");
     }
 
     const id = await createTab({
@@ -99,6 +106,7 @@ export async function openFile(
     });
 
     if (fileInfo.metadata.type === "repertoire") {
+        if (maia) store.set(practiceTabFamily(id), "maia");
         store.set(tabFamily(id), "practice");
     }
 
