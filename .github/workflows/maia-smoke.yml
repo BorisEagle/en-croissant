@@ -74,4 +74,14 @@ jobs:
           Set-Location -LiteralPath $suite
           npm install --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.59.1
           if ($LASTEXITCODE -ne 0) { throw 'Could not prepare Playwright' }
-          node maia-smoke.mjs "$env:RUNNER_TEMP/maia-app/en-croissant.exe"
+          # Hosted Windows runners start elevated. WebView2 ignores test arguments
+          # from elevated hosts, so run this test as an ordinary desktop process.
+          # See tauri-apps/wry#1782. No changes to WebView2 policies.
+          if (!(Get-Command gsudo.exe -ErrorAction SilentlyContinue)) {
+            choco install gsudo --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Could not prepare normal-user test process' }
+          }
+          $tool = (Get-Command gsudo.exe -ErrorAction SilentlyContinue).Source
+          if (!$tool) { $tool = "$env:ProgramFiles\gsudo\Current\gsudo.exe" }
+          & $tool --integrity Medium --wait node maia-smoke.mjs "$env:RUNNER_TEMP/maia-app/en-croissant.exe"
+          exit $LASTEXITCODE
