@@ -42,16 +42,25 @@ const app = spawn(exe, [pgn], {
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9387 --lang=en-US" },
   stdio: "inherit"
 });
-let browser, page;
+let browser, page, lastError;
+const endpoint = "http://127.0.0.1:9387";
 try {
   for (let i = 0; i < 80 && !browser; i++) {
     await wait(500);
     if (app.exitCode !== null) throw new Error("App exited with " + app.exitCode);
     try {
-      browser = await chromium.connectOverCDP("http://127.0.0.1:9387", {timeout: 2000});
-    } catch { /* Wait for the new WebView2 control. */ }
+      const response = await fetch(endpoint + "/json/version", {signal: AbortSignal.timeout(2000)});
+      const details = await response.json();
+      const url = new URL(details.webSocketDebuggerUrl);
+      if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") throw new Error("Not a local WebView2 instance");
+      url.hostname = "127.0.0.1";
+      browser = await chromium.connectOverCDP(url.href, {timeout: 5000});
+    } catch (e) {
+      lastError = e.cause?.message || e.message;
+      if (i === 20 || i === 60) console.log("WebView2 connection", lastError);
+    }
   }
-  assert.ok(browser, "WebView2 did not initialize");
+  assert.ok(browser, "The UI test could not attach to WebView2: " + lastError);
   const ctx = browser.contexts()[0];
   page = ctx.pages()[0] ?? await ctx.waitForEvent("page", {timeout:10000});
   page.setDefaultTimeout(18000);

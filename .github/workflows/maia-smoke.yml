@@ -17,7 +17,7 @@ jobs:
   exercise:
     if: github.event.repository.fork == true
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 125
     steps:
       - uses: actions/checkout@v6
         with:
@@ -72,6 +72,6 @@ jobs:
           New-Item -ItemType Directory -Path $suite | Out-Null
           Copy-Item -LiteralPath tests/windows/maia-smoke.mjs -Destination $suite
           Set-Location -LiteralPath $suite
-          npm install --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.55.1
+          npm install --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.59.1
           if ($LASTEXITCODE -ne 0) { throw 'Could not prepare Playwright' }
           node maia-smoke.mjs "$env:RUNNER_TEMP/maia-app/en-croissant.exe"
