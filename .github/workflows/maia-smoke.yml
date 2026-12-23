@@ -78,7 +78,7 @@ jobs:
           # from elevated hosts, so run this test as an ordinary desktop process.
           # See tauri-apps/wry#1782. No changes to WebView2 policies.
           if (!(Get-Command gsudo.exe -ErrorAction SilentlyContinue)) {
-            choco install gsudo --yes --no-progress
+            choco install gsudo --version=2.6.1 --yes --no-progress
             if ($LASTEXITCODE -ne 0) { throw 'Could not prepare normal-user test process' }
           }
           $tool = (Get-Command gsudo.exe -ErrorAction SilentlyContinue).Source
