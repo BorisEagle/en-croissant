@@ -1,3 +1,5 @@
+> **Maia practice fork** · [Windows setup and training guide](MAIA-PRACTICE.md). Use the portable artifact from this fork’s Actions page for the new mode. The upstream download below provides the standard release.
+
 <br />
 <div align="center">
   <a href="https://github.com/franciscoBSalgueiro/en-croissant">
