@@ -11,6 +11,7 @@ import {
   replyChoices,
   scoreMove,
   startTrail,
+  turnClock,
 } from "../src/components/panels/practice/maia.ts";
 
 // A synthetic study. e4 is the main line, but not the most likely move at 1500.
@@ -192,4 +193,45 @@ test("single PGNs preserve the policy across reordered supplemental tags", () =>
   assert.throws(() => embeddedPolicy({ MaiaPractice: "1", MaiaData0001: b64 }));
   assert.throws(() => embeddedPolicy({ MaiaPractice: "1", MaiaData0000: "%%%" }));
   assert.throws(() => parsePolicy(embeddedPolicy({ ...tags, MaiaData0001: "e30=" })));
+});
+
+test("recall accumulates active time across tab switches without resetting the three-second budget", () => {
+  let now = 0;
+  const clock = turnClock(() => now);
+  clock.resume();
+  now += 1800;
+  clock.pause();
+  now += 60_000;
+  clock.pause();
+  assert.equal(clock.elapsed(), 1800);
+  clock.resume();
+  now += 300;
+  clock.resume();
+  now += 900;
+  assert.equal(clock.elapsed(), 3000);
+  clock.pause();
+  now += 5000;
+  assert.equal(clock.elapsed(), 3000);
+  clock.resume();
+  now += 1;
+  assert.equal(clock.elapsed(), 3001);
+  assert.equal(scoreMove({ total: 0, clean: 0, fast: 0, best: 0, streak: 0 }, true, clock.elapsed()).fast, 0);
+});
+
+test("each board and each pending reply keeps an independent remaining time", () => {
+  let now = 0;
+  const a = turnClock(() => now);
+  const b = turnClock(() => now);
+  a.resume();
+  now += 175;
+  a.pause();
+  b.resume();
+  now += 4400;
+  b.pause();
+  a.resume();
+  assert.equal(450 - a.elapsed(), 275);
+  now += 275;
+  assert.equal(a.elapsed(), 450);
+  assert.equal(b.elapsed(), 4400);
+  assert.equal(turnClock(() => now).elapsed(), 0);
 });

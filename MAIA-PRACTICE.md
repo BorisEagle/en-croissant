@@ -32,7 +32,7 @@ The app reads the saved continuations directly from the selected game. If every 
 1. Use **Most likely only** to establish the main sequence. Switch to **Top two** for focused repetition or **All saved** for the most realistic mix within your study. Initially you play up to six moves per round against Maia3 at 1500 with Top two selected.
 2. Play any continuation in the PGN at that point. A legal move outside the study earns a retry on the same board. Notes and reply odds appear beside the board. Turn on **Pause after my move** for an untimed reading break before the next reply.
 3. **Repeat line** repeats the opponent's choices until you take a different path. **New line** draws fresh replies, which may coincide. Rounds stop at the chosen depth or the end of the line.
-4. Only unassisted first answers count toward your streak. A correct first attempt within three seconds also counts toward quick recall. Each position is scored when solved. Scores last while this practice panel stays open.
+4. Only unassisted first answers count toward your streak. A correct first attempt within three seconds also counts toward quick recall. Each position is scored when solved. Switch freely between board tabs or panels. Each open board keeps its own round, settings, hints and scores. The three-second clock and any pending reply pause while Maia is hidden. Closing the board, replacing the study tree or quitting the app ends the session.
 
 ## Creating or refreshing the probabilities
 
@@ -48,4 +48,4 @@ The model scores all legal moves at opponent forks with both players set to the 
 
 ## Verification
 
-Run `node --test tests/maia-practice.test.mjs` with Node 24. Windows CI builds the portable package and exercises the actual application with a temporary synthetic study in WebView2. Keep personal PGNs, caches and model weights outside the repository.
+Run `node --test tests/maia-practice.test.mjs` with Node 24. Windows CI builds the portable package and exercises the actual application with two synthetic studies in WebView2, switching boards mid-round and switching panels while paused. Keep personal PGNs, caches and model weights outside the repository.

@@ -133,3 +133,22 @@ export function embeddedPolicy(tags?: Partial<Record<string, string>> | null): s
     throw invalid;
   }
 }
+
+// Each pending reply or user move owns its clock. A detached panel contributes
+// no time, including across repeated mount/cleanup cycles in React StrictMode.
+export function turnClock(now = () => performance.now()) {
+  let total = 0;
+  let since: number | undefined;
+  return {
+    resume() {
+      since ??= now();
+    },
+    pause() {
+      if (since !== undefined) total += now() - since;
+      since = undefined;
+    },
+    elapsed() {
+      return total + (since === undefined ? 0 : now() - since);
+    },
+  };
+}
