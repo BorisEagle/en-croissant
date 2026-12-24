@@ -1,3 +1,5 @@
+import { Chess } from "chessops";
+import { makeFen, parseFen } from "chessops/fen";
 import type { TreeNode } from "@/utils/treeReducer";
 
 export type Policy = {
@@ -41,9 +43,72 @@ export function parsePolicy(text: string): Policy {
   return data as Policy;
 }
 
+// Board equality ignores clocks, but preserves side, castling and legal en passant.
+// Generated nodes already have canonical FEN. A custom start can include a
+// double-push target even if no legal capture exists (including a pinned pawn).
+export function positionKey(fen: string): string {
+  const fields = fen.trim().split(/\s+/);
+  if (fields[3] !== "-") {
+    const setup = parseFen(fen).unwrap();
+    return makeFen(Chess.fromSetup(setup).unwrap().toSetup()).split(" ").slice(0, 4).join(" ");
+  }
+  return fields.slice(0, 4).join(" ");
+}
+
+type Index = Map<string, Map<string, TreeNode>>;
+const indexes = new WeakMap<TreeNode, Index>();
+
+function movesByPosition(root: TreeNode): Index {
+  const cached = indexes.get(root);
+  if (cached) return cached;
+  const index: Index = new Map();
+  const stack = [root];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (!node.children.length) continue;
+    const key = positionKey(node.fen);
+    const moves = index.get(key) ?? new Map<string, TreeNode>();
+    for (const child of node.children) {
+      if (child.san && !moves.has(child.san)) moves.set(child.san, child);
+    }
+    index.set(key, moves);
+    for (let i = node.children.length - 1; i >= 0; --i) stack.push(node.children[i]);
+  }
+  indexes.set(root, index);
+  return index;
+}
+
+// Keep this branch's notes and response set first. The trainee may also
+// borrow answers from other occurrences. Maia borrows only at a leaf.
+// Do not reconnect a repeated position indefinitely in Full line mode.
+export function savedMoves(trail: readonly TreeNode[], trainee: boolean): TreeNode[] {
+  const node = trail[trail.length - 1];
+  const moves = new Map<string, TreeNode>();
+  for (const child of node.children) {
+    if (child.san && !moves.has(child.san)) moves.set(child.san, child);
+  }
+  if (trainee || !moves.size) {
+    const key = positionKey(node.fen);
+    const other = movesByPosition(trail[0]).get(key);
+    if (other && !trail.slice(0, -1).some((n) => positionKey(n.fen) === key)) {
+      for (const [san, child] of other) if (!moves.has(san)) moves.set(san, child);
+    }
+  }
+  return [...moves.values()];
+}
+
+// A transposition can follow a longer or shorter route than its source.
+// Display the actual ply without changing the saved nodes or their clocks.
+export function moveLabel(trail: readonly TreeNode[], node: TreeNode): string {
+  if (!node.san) return "Start";
+  const start = trail[0].fen.split(" ");
+  const ply = (start[1] === "b" ? 1 : 0) + trail.lastIndexOf(node) - 1;
+  return (Number(start[5]) + Math.floor(ply / 2)) + (ply % 2 ? "..." : ".") + node.san;
+}
+
 // Maia uses move history. A FEN lookup alone would merge distinct move orders.
 export function historyKey(trail: readonly TreeNode[]): string {
-  const start = trail[0].fen.split(/\s+/).slice(0, 4).join(" ");
+  const start = positionKey(trail[0].fen);
   return start + "|" + trail.slice(1).map((n) => n.san).join(" ");
 }
 
@@ -57,22 +122,21 @@ export function startTrail(root: TreeNode, path: readonly number[]) {
   return trail;
 }
 
-export function answer(node: TreeNode, san: string) {
-  return node.children.find((child) => child.san === san);
+export function answer(trail: readonly TreeNode[], san: string) {
+  return savedMoves(trail, true).find((child) => child.san === san);
 }
 
 export function replyChoices(
   trail: readonly TreeNode[], policy: Policy | null, rating: number, limit: number,
 ): Choice[] {
-  const parent = trail[trail.length - 1];
-  const unique = [...new Map(parent.children.map((n) => [n.san, n])).values()];
+  const unique = savedMoves(trail, false);
   if (unique.length < 2) return unique.map((node) => ({ node, probability: 1 }));
   const col = policy?.ratings.indexOf(rating) ?? -1;
   const row = policy?.positions[historyKey(trail)];
   const choices = unique.map((node) => {
     const probability = node.san ? row?.[node.san]?.[col] : undefined;
     if (probability === undefined || !Number.isFinite(probability) || probability <= 0 || probability > 1) {
-      throw new Error("No matching probabilities for this line. Load or regenerate the PGN’s Maia3 cache.");
+      throw new Error("No Maia predictions for this move order. Rebuild the PGN with the latest Maia tools.");
     }
     return { node, probability };
   });

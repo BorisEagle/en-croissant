@@ -3,6 +3,9 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
   answer,
+  savedMoves,
+  positionKey,
+  moveLabel,
   embeddedPolicy,
   isMaiaStudy,
   historyKey,
@@ -75,12 +78,12 @@ test("history keys use the starting FEN without clocks and every subsequent SAN"
   assert.equal(historyKey([ep]), "4k3/8/8/8/3pP3/8/8/4K2R b K e3|");
 });
 
-test("answers accept every saved alternative and reject moves outside this branch", () => {
-  assert.equal(answer(root, "e4"), e4);
-  assert.equal(answer(root, "Nf3"), nf3);
-  assert.equal(answer(e4, "Kf7"), kf7);
-  assert.equal(answer(root, "Kf2"), undefined);
-  assert.equal(answer(d4, "Kf7"), undefined);
+test("answers accept every saved alternative and reject moves absent from the position", () => {
+  assert.equal(answer([root], "e4"), e4);
+  assert.equal(answer([root], "Nf3"), nf3);
+  assert.equal(answer([e4], "Kf7"), kf7);
+  assert.equal(answer([root], "Kf2"), undefined);
+  assert.equal(answer([d4], "Kf7"), undefined);
 });
 
 test("a terminal node or a forced reply needs no policy", () => {
@@ -234,4 +237,161 @@ test("each board and each pending reply keeps an independent remaining time", ()
   assert.equal(a.elapsed(), 450);
   assert.equal(b.elapsed(), 4400);
   assert.equal(turnClock(() => now).elapsed(), 0);
+});
+
+import { Chess } from "chessops";
+import { makeFen } from "chessops/fen";
+import { parseSan } from "chessops/san";
+
+function study(...lines) {
+  const tree = { san: null, fen: makeFen(Chess.default().toSetup()), children: [] };
+  return lines.map(line => {
+    const pos = Chess.default();
+    const trail = [tree];
+    for (const san of line.split(" ")) {
+      const move = parseSan(pos, san);
+      assert.ok(move, san);
+      pos.play(move);
+      const parent = trail.at(-1);
+      let child = parent.children.find(n => n.san === san);
+      if (!child) {
+        child = { san, fen: makeFen(pos.toSetup()), children: [] };
+        parent.children.push(child);
+      }
+      trail.push(child);
+    }
+    return trail;
+  });
+}
+
+test("a trainee can switch move orders without importing the donor's Maia history", () => {
+  const [a, b] = study("d4 Nf6 c4 e6 Nf3 d5", "c4 Nf6 Nf3 e6 d4 Bb4+ Bd2",
+    "c4 Nf6 Nf3 e6 d4 Bb4+ Nc3", "c4 Nf6 Nf3 e6 d4 d5");
+  const prefix = a.slice(0, -1);
+  const old = JSON.stringify(a[0]);
+  assert.deepEqual(savedMoves(prefix, true).map(n => n.san), ["d5", "Bb4+"]);
+  assert.deepEqual(savedMoves(prefix, false).map(n => n.san), ["d5"]);
+  assert.equal(answer(prefix, "d5"), a.at(-1));
+  assert.equal(answer(prefix, "g6"), undefined);
+  const transposed = [...prefix, answer(prefix, "Bb4+")];
+  assert.equal(transposed.at(-1), b[6]);
+  const donor = b.slice(0, 7);
+  assert.match(historyKey(transposed), /\|d4 Nf6 c4 e6 Nf3 Bb4\+$/);
+  const policy = { ratings: [1500], positions: { [historyKey(donor)]: { Bd2: [0.9], Nc3: [0.1] } } };
+  assert.throws(() => replyChoices(transposed, policy, 1500, 1), /move order/);
+  policy.positions[historyKey(transposed)] = { Bd2: [0.1], Nc3: [0.9] };
+  assert.equal(replyChoices(donor, policy, 1500, 1)[0].node.san, "Bd2");
+  assert.equal(replyChoices(transposed, policy, 1500, 1)[0].node.san, "Nc3");
+  assert.equal(JSON.stringify(a[0]), old);
+});
+
+test("a terminal transposition can continue on either turn, with the original reply odds", () => {
+  const [a, b] = study("d4 e6 e4 d5", "e4 e6 d4 d5 e5", "e4 e6 d4 d5 Nc3");
+  assert.deepEqual(savedMoves(a, true).map(n => n.san), ["e5", "Nc3"]);
+  const policy = { ratings: [1500], positions: { [historyKey(a)]: { e5: [0.2], Nc3: [0.8] } } };
+  assert.equal(replyChoices(a, policy, 1500, 0)[0].node, b[4].children[1]);
+  assert.throws(() => replyChoices(b.slice(0,5), policy, 1500, 0));
+});
+
+test("positions distinguish turn, castling and usable en passant, and ignore counters and phantom targets", () => {
+  const fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+  assert.equal(positionKey(fen), positionKey(fen.replace("0 1", "4 31")));
+  assert.notEqual(positionKey(fen), positionKey(fen.replace(" w ", " b ")));
+  assert.notEqual(positionKey(fen), positionKey(fen.replace("KQkq", "kq")));
+  const ep = "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2";
+  assert.notEqual(positionKey(ep), positionKey(ep.replace("d6", "-")));
+  const pinned = ep.replace("4k3", "k3r3");
+  assert.equal(positionKey(pinned), positionKey(pinned.replace("d6", "-")));
+});
+
+test("repetition ends a borrowed line and move labels use the played ply", () => {
+  const [repeat, direct] = study("Nf3 Nf6 Ng1 Ng8", "d4 d5");
+  assert.deepEqual(savedMoves(repeat, true), []);
+  assert.deepEqual(savedMoves(repeat, false), []);
+  const shifted = [...repeat, direct[1], direct[2]];
+  assert.equal(moveLabel(shifted, direct[1]), "3.d4");
+  assert.equal(moveLabel(shifted, direct[2]), "3...d5");
+});
+
+import {
+  asUci, defaults, engineLine, explorerFilters, explorerQueue, initialOptions, optionList, ranked, resolveReplies,
+} from "../src/components/panels/practice/sources.ts";
+
+const unused = async () => { throw new Error("Unexpected source"); };
+const sample = async () => [
+  { san: "d4", white: 60, draws: 10, black: 10 },
+  { san: "Nf3", white: 5, draws: 10, black: 5 },
+  { san: "a4", white: 10000, draws: 0, black: 0 },
+];
+const local = async () => ranked(root.children, ["e2e4", "d2d4", "g1f3"], ["e2e4", "d2d4"]);
+const signal = new AbortController().signal;
+
+test("offline default, practice-only engine settings and Lichess filters", () => {
+  const source = defaults();
+  assert.equal(source.online, false);
+  assert.equal(source.engineId, "");
+  const settings = [{ name: "Hash", value: 32768 }, { name: "MultiPV", value: 5 }];
+  assert.deepEqual(initialOptions(settings, false), { Hash: "128", MultiPV: "5" });
+  assert.equal(settings[0].value, 32768);
+  assert.equal(initialOptions([], true).MultiPV, "20");
+  assert.deepEqual(optionList({ SelfElo: "1700", Elo: "1400" }).map(o => o.name), ["Elo", "SelfElo"]);
+  assert.deepEqual(explorerFilters(source), {
+    variant: "standard", color: "white", speeds: ["rapid"], ratings: [1000,1200,1400,1600],
+    moves: 50, topGames: 0, recentGames: 0,
+  });
+  assert.deepEqual(explorerFilters({ ...source, speeds: ["rapid", "blitz"] }).speeds, ["blitz", "rapid"]);
+});
+
+test("UCI keeps the played history across a transposition, including standard castling", () => {
+  const [a] = study("d4 Nf6 c4 e6 Nf3 d5", "c4 Nf6 Nf3 e6 d4 Bb4+ Bd2", "c4 Nf6 Nf3 e6 d4 Bb4+ Nc3");
+  const prefix = a.slice(0, -1);
+  const trail = [...prefix, answer(prefix, "Bb4+")];
+  assert.deepEqual(engineLine(trail, savedMoves(trail, false)), {
+    fen: a[0].fen, moves: ["d2d4","g8f6","c2c4","e7e6","g1f3","f8b4"], candidates: ["c1d2","b1c3"],
+  });
+  assert.equal(asUci("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", "O-O-O+"), "e8c8");
+});
+
+test("forced, offline and Lichess-only replies never query an unused source", async () => {
+  const forced = await resolveReplies([e4], { ...defaults(), online: true }, 2, signal, "Engine", unused, unused);
+  assert.equal(forced.options[0].node, e4);
+  const offline = await resolveReplies(root.children, defaults(), 2, signal, "Engine", local, unused);
+  assert.equal(offline.warning, "");
+  assert.equal(offline.options[0].probability, 2/3);
+  const stats = await resolveReplies(root.children, { ...defaults(), online: true, share: 100 }, 0, signal, "Engine", unused, sample);
+  assert.equal(stats.warning, "");
+  assert.deepEqual(stats.options.map(c => [c.node.san, c.probability]), [["d4", 0.8], ["Nf3", 0.2]]);
+});
+
+test("blend normalized percentages before limiting replies, with explicit fallback only in mixed mode", async () => {
+  const source = { ...defaults(), online: true };
+  const mixed = await resolveReplies(root.children, source, 1, signal, "Maia3", local, sample);
+  assert.deepEqual(mixed.options, [{ node: d4, probability: 1 }]);
+  assert.match(mixed.label, /Maia3.*Lichess 50%/);
+  const noData = await resolveReplies(root.children, source, 2, signal, "Maia3", local, async () => []);
+  assert.match(noData.warning, /Using Maia3 only/);
+  assert.equal(noData.options[0].node, e4);
+  const noPolicy = await resolveReplies(root.children, source, 0, signal, "Maia3", unused, sample);
+  assert.match(noPolicy.warning, /Using Lichess only/);
+  await assert.rejects(resolveReplies(root.children, { ...source, share: 100 }, 0, signal, "Engine", local, async () => []), /No saved/);
+});
+
+test("leaving a tab discards late engine and explorer responses", async () => {
+  const controller = new AbortController();
+  const result = resolveReplies(root.children, { ...defaults(), online: true }, 1, controller.signal, "Engine", local, sample);
+  controller.abort();
+  await assert.rejects(result, { name: "AbortError" });
+});
+
+test("Explorer serializes work, shares repeated results, honors cancellation and backs off on 429", async () => {
+  const query = explorerQueue();
+  let called = 0;
+  const read = async () => { called++; return sample(); };
+  await Promise.all([query("same", read, signal), query("same", read, signal)]);
+  assert.equal(called, 1);
+  await assert.rejects(query("tab", read, AbortSignal.abort()), { name: "AbortError" });
+  await assert.rejects(query("other", async () => { throw new Error("429"); }, signal), /429/);
+  await assert.rejects(query("more", read, signal), /one minute/);
+  await query("same", read, signal);
+  assert.equal(called, 1);
 });

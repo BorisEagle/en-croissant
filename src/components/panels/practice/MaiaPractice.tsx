@@ -7,21 +7,26 @@ import { useAtomValue } from "jotai";
 import { useContext, useEffect, useLayoutEffect, useState } from "react";
 import { createStore, useStore } from "zustand";
 import { Chessground } from "@/chessground/Chessground";
-import { currentTabAtom, isCompactLayoutAtom, showCoordinatesAtom, showDestsAtom } from "@/state/atoms";
+import { currentTabAtom, enginesAtom, sessionsAtom, isCompactLayoutAtom, showCoordinatesAtom, showDestsAtom } from "@/state/atoms";
 import type { TreeStore } from "@/state/store/tree";
 import classes from "@/styles/Chessboard.module.css";
 import { positionFromFen } from "@/utils/chessops";
+import type { LocalEngine } from "@/utils/engines";
+import { defaults, type Source } from "./sources";
+import OpponentSettings from "./OpponentSettings";
+import { opponent } from "./live";
 import { getTabFile } from "@/utils/tabs";
 import type { TreeNode } from "@/utils/treeReducer";
 import PromotionModal from "../../boards/PromotionModal";
 import Comment from "../../common/Comment";
 import { TreeStateContext } from "../../common/TreeStateContext";
-import { answer, type Choice, embeddedPolicy, emptyScore, parsePolicy, pickReply, type Policy, replyChoices, scoreMove, startTrail, turnClock } from "./maia";
+import { answer, type Choice, embeddedPolicy, emptyScore, parsePolicy, pickReply, type Policy, savedMoves, moveLabel, scoreMove, startTrail, turnClock } from "./maia";
 
 type Phase = "ready" | "play" | "reply" | "pause" | "done" | "error";
-type Reply = { options: Choice[]; chosen: TreeNode; repeated: boolean };
+type Reply = { options: Choice[]; chosen: TreeNode; repeated: boolean; label: string; warning: string };
 
 type Session = {
+  source: Source;
   policy: Policy | null;
   loading: boolean;
   initialized: boolean;
@@ -46,7 +51,7 @@ type Session = {
 
 function newSession(root: TreeNode) {
   return createStore<Session>(() => ({
-    policy: null, loading: true, initialized: false, rating: 1500, limit: 2, length: 6,
+    source: defaults(), policy: null, loading: true, initialized: false, rating: 1500, limit: 2, length: 6,
     fromStart: true, pause: false, phase: "ready", trail: [root], replay: [],
     reply: null, hint: false, miss: "", message: "", last: null,
     score: emptyScore, round: emptyScore, promotion: null, clock: turnClock(),
@@ -70,11 +75,6 @@ function sessionFor(board: TreeStore, root: TreeNode) {
     games.set(root, session);
   }
   return session;
-}
-
-function label(node: TreeNode) {
-  const [, next, , , , count] = node.fen.split(" ");
-  return node.san ? (next === "w" ? (Number(count) - 1) + "..." : count + ".") + node.san : "Start";
 }
 
 function loadPolicy(session: ReturnType<typeof newSession>, text: string) {
@@ -103,9 +103,16 @@ export default function MaiaPractice() {
   const session = sessionFor(store, root);
   const update = session.setState;
   const {
-    policy, loading, rating, limit, length, fromStart, pause, phase, trail,
+    source, policy, loading, rating, limit, length, fromStart, pause, phase, trail,
     replay, reply, hint, miss, message, last, score, round, promotion, clock,
   } = useStore(session);
+  const engines = (useAtomValue(enginesAtom) ?? []).filter((e): e is LocalEngine => e.type === "local");
+  const engine = engines.find(e => e.id === source.engineId);
+  const token = useAtomValue(sessionsAtom).find(s => s.lichess?.accessToken)?.lichess?.accessToken;
+  const only = source.online && source.share === 100;
+  const embedded = !only && !source.engineId;
+  const localName = source.engineId ? engine?.name ?? "Engine" : "Maia3 " + rating;
+  const opponentName = only ? "Lichess" : localName + (source.online ? " + Lichess " + source.share + "%" : "");
   const [revision, setRevision] = useState(0);
   const node = phase === "ready" ? root : trail[trail.length - 1];
   const [pos] = positionFromFen(node.fen);
@@ -127,7 +134,7 @@ export default function MaiaPractice() {
         if (!cancelled) update({
           initialized: true, loading: false, policy: null,
           message: headers.other?.MaiaPractice === "1" ? describe(e) :
-            "This PGN has no built-in Maia data. Open a Maia study or load a probability file below.",
+            "This PGN has no built-in Maia data. Choose a local engine, Lichess only or a probability file.",
         });
       }
     }
@@ -138,8 +145,9 @@ export default function MaiaPractice() {
   function arrive(next: TreeNode[], finished = false, wait = false) {
     const current = next[next.length - 1];
     let phase: Phase;
-    if (finished || current.children.length === 0) phase = "done";
-    else if (current.fen.split(" ")[1] === player[0]) phase = "play";
+    const trainee = current.fen.split(" ")[1] === player[0];
+    if (finished || !savedMoves(next, trainee).length) phase = "done";
+    else if (trainee) phase = "play";
     else phase = wait ? "pause" : "reply";
     update({ trail: next, promotion: null, hint: false, miss: "", phase, clock: turnClock() });
   }
@@ -158,29 +166,35 @@ export default function MaiaPractice() {
     if (phase !== "play" && phase !== "reply") return;
     clock.resume();
     if (phase === "play") return clock.pause;
-    const timer = window.setTimeout(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = window.setTimeout(async () => {
       try {
-        const options = replyChoices(trail, policy, rating, limit);
         const same = replay[trail.length];
-        const repeated = !!same && options.some((c) => c.node === same);
-        const chosen = repeated ? same : pickReply(options, Math.random());
-        update({ reply: { options, chosen, repeated } });
+        const repeated = !!same && savedMoves(trail, false).includes(same);
+        const result = repeated ? { options: [], label: "Replay", warning: "" }
+          : await opponent(trail, source, policy, rating, limit, engine, token, signal);
+        if (signal.aborted || session.getState().clock !== clock) return;
+        const chosen = repeated ? same : pickReply(result.options, Math.random());
+        update({ reply: { ...result, chosen, repeated } });
         arrive([...trail, chosen]);
       } catch (e) {
-        update({ message: describe(e), phase: "error" });
+        if (!signal.aborted && session.getState().clock === clock)
+          update({ message: describe(e), phase: "error" });
       }
     }, Math.max(0, 450 - clock.elapsed()));
     return () => {
+      controller.abort();
       window.clearTimeout(timer);
       clock.pause();
     };
-  }, [phase, trail, policy, rating, limit, replay, player, clock, update]);
+  }, [phase, trail, policy, rating, limit, replay, player, clock, update, session, source, engine, token]);
 
   function submit(move: NormalMove) {
     if (!playing || !pos || pos.turn !== player) return;
     update({ promotion: null });
     const san = makeSan(pos, move);
-    const child = answer(node, san);
+    const child = answer(trail, san);
     if (!child) {
       setRevision((n) => n + 1);
       update({ miss: san });
@@ -201,13 +215,13 @@ export default function MaiaPractice() {
     <Stack gap="xs" p="sm" style={{ overflowY: "auto", maxHeight: "100%" }}>
       <Text size="xs" c="dimmed" fw={600}>Played line</Text>
       <Group gap={6}>
-        {trail.slice(1).map((move, i) => <Text key={i} size="sm" fw={move === node ? 700 : 400}>{label(move)}</Text>)}
+        {trail.slice(1).map((move, i) => <Text key={i} size="sm" fw={move === node ? 700 : 400}>{moveLabel(trail, move)}</Text>)}
         {trail.length === 1 && <Text size="sm">Start position</Text>}
       </Group>
       {last && (
         <Paper withBorder p="sm">
           <Text size="sm" fw={700} c={last.clean ? "teal" : "orange"}>
-            {label(last.node)} · {last.clean ? "First try" : "Assisted"} · {(last.ms / 1000).toFixed(1)} s
+            {moveLabel(trail, last.node)} · {last.clean ? "First try" : "Assisted"} · {(last.ms / 1000).toFixed(1)} s
           </Text>
           {last.node.comment && <Comment comment={last.node.comment} />}
         </Paper>
@@ -215,7 +229,7 @@ export default function MaiaPractice() {
       {reply && (
         <details key={trail.length}>
           <summary style={{ cursor: "pointer", fontSize: "0.85rem" }}>
-            {reply.repeated ? "Replay" : "Maia3"} · {label(reply.chosen)} · Reply odds
+            {reply.label} · {moveLabel(trail, reply.chosen)}{!reply.repeated && " · Reply odds"}
           </summary>
           {reply.options.map((c) => (
             <Group key={c.node.san} justify="space-between">
@@ -277,13 +291,16 @@ export default function MaiaPractice() {
             </Paper>
           ))}
         </SimpleGrid>
-        {message && <Alert color="orange">{message}</Alert>}
+        {message && (embedded || phase === "error") && <Alert color="orange">{message}</Alert>}
+        {reply?.warning && phase !== "error" && <Alert color="orange">{reply.warning}</Alert>}
         {phase === "ready" || phase === "error" ? (
           <>
-            <Button disabled={loading || !root.children.length} onClick={() => begin()}>Start round</Button>
+            <Button disabled={loading || !root.children.length || (source.online && !token) || (!only && !!source.engineId && !engine)} onClick={() => begin()}>Start round</Button>
+            <OpponentSettings source={source} engines={engines} connected={!!token}
+              change={patch => update({ source: { ...source, ...patch }, message: "", phase: "ready" })} />
             <Group grow>
-              <Select label="Maia3 rating" value={String(rating)} allowDeselect={false}
-                data={(policy?.ratings ?? [1500]).map(String)} onChange={(v) => { if (v) update({ rating: Number(v) }); }} />
+              {embedded && <Select label="Maia3 rating" value={String(rating)} allowDeselect={false}
+                data={(policy?.ratings ?? [1500]).map(String)} onChange={(v) => { if (v) update({ rating: Number(v) }); }} />}
               <Select label="Your moves" value={String(length)} allowDeselect={false}
                 data={["4", "6", "10", { label: "Full line", value: "0" }]} onChange={(v) => { if (v) update({ length: Number(v) }); }} />
             </Group>
@@ -292,8 +309,9 @@ export default function MaiaPractice() {
               onChange={(v) => { if (v) update({ limit: Number(v) }); }} />
             {!!headers.start?.length && <Checkbox label="Use the repertoire start position" checked={fromStart} onChange={(e) => update({ fromStart: e.currentTarget.checked })} />}
             <Checkbox label="Pause after my move to study the plan" checked={pause} onChange={(e) => update({ pause: e.currentTarget.checked })} />
+            {embedded && <>
             <Text size="xs" c="dimmed">
-              {loading ? "Looking for Maia3 probabilities…" : policy ? policy.model + " · Local probabilities ready" : "Without a cache only forced replies can be played."}
+              {loading ? "Looking for Maia3 probabilities…" : policy ? policy.model + " · Local probabilities ready" : "Choose an installed engine or Lichess only for forks without Maia data."}
             </Text>
             <details>
               <summary style={{ cursor: "pointer" }}>Load a different probability file</summary>
@@ -306,20 +324,21 @@ export default function MaiaPractice() {
                 catch (e) { update({ policy: null, message: describe(e), loading: false }); }
               }} />
             </details>
+            </>}
           </>
         ) : (
           <>
-            <Text size="xs" c="dimmed">Maia3 {rating} · {limit === 2 ? "Top two" : limit === 1 ? "Most likely" : "All saved"} · {round.total}{length > 0 ? "/" + length : ""} played · Best streak {score.best}</Text>
+            <Text size="xs" c="dimmed">{opponentName} · {limit === 2 ? "Top two" : limit === 1 ? "Most likely" : "All saved"} · {round.total}{length > 0 ? "/" + length : ""} played · Best streak {score.best}</Text>
             {playing && (
               <>
-                <Text fw={600}>{node.san ? label(node) + " · " : ""}Your move</Text>
+                <Text fw={600}>{node.san ? moveLabel(trail, node) + " · " : ""}Your move</Text>
                 {node.comment && <Comment comment={node.comment} />}
                 {miss && <Alert color="orange">{miss} is outside this line. Try again.</Alert>}
-                {hint ? <Text fw={600}>Saved moves · {node.children.map((c) => c.san).join(" / ")}</Text>
+                {hint ? <Text fw={600}>Saved moves · {savedMoves(trail, true).map((c) => c.san).join(" / ")}</Text>
                   : <Button variant="light" onClick={() => update({ hint: true })}>Show saved moves</Button>}
               </>
             )}
-            {phase === "reply" && <Text c="dimmed">Maia3 is replying…</Text>}
+            {phase === "reply" && <Text c="dimmed">{opponentName} is replying…</Text>}
             {phase === "pause" && <Button onClick={() => update({ phase: "reply" })}>Continue</Button>}
             {phase === "done" && (
               <>

@@ -35,7 +35,12 @@ pub struct BaseEngine {
 
 impl BaseEngine {
     pub async fn spawn(path: PathBuf) -> Result<Self, Error> {
+        Self::spawn_with_args(path, &[]).await
+    }
+
+    pub async fn spawn_with_args(path: PathBuf, args: &[&str]) -> Result<Self, Error> {
         let mut command = Command::new(&path);
+        command.args(args);
         command.current_dir(path.parent().unwrap_or(&path));
         command
             .stdin(Stdio::piped())

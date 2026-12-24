@@ -1,8 +1,8 @@
 // Windows CI only. Launch an isolated copy with a throwaway repertoire.
 // Playwright gets its own fresh WebView2 data folder for this process.
 import { strict as assert } from "node:assert";
-import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { spawn, execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -38,6 +38,40 @@ const tags = chunks.map((part, i) => '[MaiaData' + String(i).padStart(4, "0") + 
 const data = base.replace("\n\n1.", '\n[MaiaPractice "1"]\n' + tags.join("\n") + "\n\n1.");
 // Deliberately no .info or .maia.json beside this study.
 writeFileSync(pgn, data);
+
+// A local UCI fixture checks the full native command boundary. Never touch
+// an existing engine list, or run this setup on a personal runner.
+assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+const stub = join(folder, "PracticeEngine.cs");
+const binary = join(folder, "PracticeEngine.exe");
+writeFileSync(stub, `using System;
+using System.IO;
+class PracticeEngine {
+  static void Main() {
+    string line;
+    while ((line = Console.ReadLine()) != null) {
+      File.AppendAllText("commands.txt", line + Environment.NewLine);
+      if (line == "uci") {
+        Console.WriteLine("id name Test opponent");
+        Console.WriteLine("option name MultiPV type spin default 2 min 1 max 5");
+        Console.WriteLine("option name PlaySafe type check default false");
+        Console.WriteLine("uciok");
+      } else if (line == "isready") Console.WriteLine("readyok");
+      else if (line.StartsWith("go ")) {
+        Console.WriteLine("info depth 1 multipv 1 score cp 5 pv c1d2");
+        Console.WriteLine("info depth 1 multipv 2 score cp 2 pv b1c3");
+        Console.WriteLine("bestmove c1d2");
+      } else if (line == "quit") return;
+    }
+  }
+}`);
+execFileSync(join(process.env.WINDIR, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe"),
+  ["/nologo", "/out:" + binary, stub]);
+const enginesDir = join(process.env.APPDATA, "org.encroissant.app", "engines");
+mkdirSync(enginesDir, {recursive:true});
+writeFileSync(join(enginesDir, "engines.json"), JSON.stringify([
+  { type: "local", name: "Test opponent", version: "1", id: "fixture", path: binary, enabled: false }
+]), {flag:"wx"});
 
 const exe = resolve(process.argv[2]);
 const app = spawn(exe, [pgn], {
@@ -199,6 +233,58 @@ try {
   await visible("Start Practice");
   assert.equal(readFileSync(pgn,"utf8"),data);
   console.log("Return to Train and unchanged PGN passed.");
+
+  // The missing Black move belongs to a different ordering of the same
+  // position. The donor order deliberately predicts the opposite reply.
+  const transFile = join(folder, "Move orders.pgn");
+  const initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -|";
+  const transPolicy = JSON.stringify({
+    version: 1, model: "Maia3-79M", ratings: [1500],
+    positions: {
+      [initial]: { d4: [0.6], c4: [0.4] },
+      [initial + "d4 Nf6 c4 e6 Nf3 Bb4+"]: { Nc3: [0.9], Bd2: [0.1] },
+      [initial + "c4 Nf6 Nf3 e6 d4 Bb4+"]: { Nc3: [0.1], Bd2: [0.9] },
+    },
+  });
+  const transTags = Buffer.from(transPolicy).toString("base64").match(/.{1,200}/g)
+    .map((part, i) => '[MaiaData' + String(i).padStart(4, "0") + ' "' + part + '"]');
+  const transStudy = base.split("[Start")[0].replace("Practice fixture", "Move orders")
+    + '[Start "[0,0,0,0,0]"]\n[MaiaPractice "1"]\n' + transTags.join("\n")
+    + "\n\n1. d4 (1. c4 Nf6 2. Nf3 e6 3. d4 Bb4+ 4. Bd2 (4. Nc3 d5) d5) Nf6 2. c4 e6 3. Nf3 d5 *\n";
+  writeFileSync(transFile, transStudy);
+  spawn(exe, [transFile], { stdio: "inherit" });
+  await visible("Move orders");
+  await visible("Local probabilities ready");
+  await select("Opponent replies", "Most likely only");
+  await button("Start round");
+  await visible("3.Nf3 · Your move");
+  await play("f8b4");
+  await visible("4.Nc3 · Your move");
+  await play("d7d5");
+  await visible("2 of 2 first try");
+  await button("Repeat line");
+  await button("Show saved moves");
+  await visible("Saved moves · d5 / Bb4+");
+  await play("f8b4");
+  await visible("4.Nc3 · Your move");
+  assert.equal(readFileSync(transFile, "utf8"), transStudy);
+  console.log("Transposed answer, actual move-order prediction, scoring, hints and replay passed.");
+  await button("Stop round");
+  assert.ok(await page.getByRole("checkbox", { name: "Use Lichess online stats" }).isDisabled());
+  await select("Engine", "Test opponent · local");
+  await page.getByText("Engine options", { exact: true }).click();
+  await page.getByText("PlaySafe", {exact:true}).click();
+  await button("Start round");
+  await visible("3.Nf3 · Your move");
+  await play("f8b4");
+  await visible("4.Bd2 · Your move");
+  const commands = readFileSync(join(folder, "commands.txt"), "utf8");
+  assert.ok(commands.includes("setoption name PlaySafe value true"));
+  assert.ok(commands.includes("moves d2d4 g8f6 c2c4 e7e6 g1f3 f8b4"));
+  assert.ok(commands.includes("go movetime 500 searchmoves c1d2 b1c3"));
+  await play("d7d5");
+  await visible("2 of 2 first try");
+  console.log("Installed UCI engine, options, real history, candidate filter and account gating passed.");
 } catch(e) {
   if (page) console.log("Window text", (await page.locator("body").innerText({timeout:3000}).catch(()=>"-")).slice(0,2500));
   throw e;

@@ -319,6 +319,7 @@ export async function getLichessGames(
   fen: string,
   options: LichessGamesOptions,
   token?: string,
+  signal?: AbortSignal,
 ): Promise<PositionData> {
   const url = match(options.player)
     .with(
@@ -327,6 +328,7 @@ export async function getLichessGames(
     )
     .otherwise(() => `${explorerURL}/player?${getLichessGamesQueryParams(fen, options)}`);
   const res = await fetch(url, {
+    signal,
     headers: apiHeaders(
       token
         ? {

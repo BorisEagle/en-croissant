@@ -59,24 +59,53 @@ def opponent_forks(pgn: Path, side: str | None):
             if trainee not in ("white", "black"):
                 raise ValueError(f"Game {number}: invalid Orientation {trainee!r}. Use --side.")
             opponent = chess.BLACK if trainee == "white" else chess.WHITE
-            prefix = " ".join(root.fen().split()[:4]) + "|"
-            stack = [(game, ())]
-            while stack:
-                node, path = stack.pop()
-                if not node.variations:
-                    continue
-                board = node.board()
-                replies = {}
-                for child in node.variations:
-                    if not board.is_legal(child.move):
-                        raise ValueError(f"Game {number}: illegal or null move {child.move}.")
-                    san = board.san(child.move)
-                    replies[san] = child.move
-                    stack.append((child, (*path, san)))
-                if board.turn == opponent and len(replies) > 1:
-                    yield prefix + " ".join(path), board, replies
+            yield from study_forks(game, opponent)
         if not number:
             raise ValueError("No games found in the PGN.")
+
+
+def study_forks(game, opponent):
+    """Match savedMoves() in maia.ts. Never replace the actual move stack."""
+    def position(board):
+        return board.fen().rsplit(" ", 2)[0]
+
+    root = game.board()
+    prefix = position(root) + "|"
+    index, local = {}, {}
+    pending = [game]
+    while pending:
+        node = pending.pop()
+        board = node.board()
+        moves = local[node] = {}
+        alternatives = index.setdefault(position(board), {})
+        for child in node.variations:
+            if not board.is_legal(child.move):
+                raise ValueError(f"Illegal or null move {child.move} in study.")
+            san = board.san(child.move)
+            moves.setdefault(san, child)
+            alternatives.setdefault(san, child)
+        pending.extend(reversed(node.variations))
+
+    # Visit original lines and new routes created by a transposition. Limit
+    # pathological graphs explicitly instead of emitting a partial policy.
+    stack = [(game, root, (), frozenset())]
+    visited = 0
+    while stack:
+        node, board, path, seen = stack.pop()
+        visited += 1
+        if visited > 250_000:
+            raise ValueError("Too many transposed lines. Split this study before caching.")
+        key = position(board)
+        moves = local[node].copy()
+        if (board.turn != opponent or not moves) and key not in seen:
+            for san, child in index[key].items():
+                moves.setdefault(san, child)
+        for san, child in reversed(list(moves.items())):
+            next_board = board.copy()
+            next_board.push(child.move)
+            stack.append((child, next_board, (*path, san), seen | {key}))
+        if board.turn == opponent and len(moves) > 1:
+            yield prefix + " ".join(path), board, {san: child.move for san, child in moves.items()}
 
 
 def predict(pgn: Path, side: str | None, checkpoint: Path):

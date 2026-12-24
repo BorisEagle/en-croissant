@@ -15,6 +15,7 @@ mod lexer;
 mod oauth;
 mod opening;
 mod pgn;
+mod practice;
 mod progress;
 mod puzzle;
 mod sound;
@@ -127,6 +128,7 @@ fn main() {
             close_splashscreen,
             vision::recognize_chess_image,
             get_best_moves,
+            practice::practice_moves,
             analyze_game,
             cancel_analysis,
             stop_engine,
@@ -254,6 +256,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
         .manage(AppState::default())
+        .manage(practice::PracticeEngine::default())
         .setup(move |app| {
             log::info!("Setting up application");
 
@@ -313,6 +316,7 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 let state = app.state::<AppState>();
+                app.state::<practice::PracticeEngine>().shutdown();
                 for entry in state.engine_processes.iter() {
                     if let Ok(mut process) = entry.value().try_lock() {
                         process.kill_sync();

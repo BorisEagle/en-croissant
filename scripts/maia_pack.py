@@ -9,6 +9,11 @@ import re
 
 import chess.pgn
 
+if __package__:
+    from .maia_cache import study_forks
+else:
+    from maia_cache import study_forks
+
 
 def pack(source, cache):
     stream = io.StringIO(source)
@@ -19,20 +24,13 @@ def pack(source, cache):
         raise ValueError("Use the original PGN without embedded data.")
     if cache.get("model") != "Maia3-79M" or cache.get("version") != 1 or not cache.get("ratings"):
         raise ValueError("Expected a Maia3 v1 prediction file.")
-    start = game.board().fen().rsplit(" ", 2)[0]
-    player = game.headers.get("Orientation", "white") == "white"
-    stack = [(game, [])]
-    while stack:
-        node, moves = stack.pop()
-        board = node.board()
-        if board.turn != player and len(node.variations) > 1:
-            key = start + "|" + " ".join(moves)
-            row = cache["positions"].get(key, {})
-            for child in node.variations:
-                values = row.get(child.san(), [])
-                if len(values) != len(cache["ratings"]) or not all(0 < v <= 1 for v in values):
-                    raise ValueError(f"Missing or invalid predictions at {key} for {child.san()}")
-        stack.extend((child, moves + [child.san()]) for child in node.variations)
+    opponent = game.headers.get("Orientation", "white").strip().lower() == "black"
+    for key, _, replies in study_forks(game, opponent):
+        row = cache["positions"].get(key, {})
+        for san in replies:
+            values = row.get(san, [])
+            if len(values) != len(cache["ratings"]) or not all(0 < v <= 1 for v in values):
+                raise ValueError(f"Missing or invalid predictions at {key} for {san}")
     payload = json.dumps(cache, separators=(",", ":"), allow_nan=False).encode()
     encoded = base64.b64encode(payload).decode("ascii")
     if len(encoded) > 2_000_000:
